@@ -76,8 +76,9 @@ struct SettingsView: View {
                     Button(lang.t("Escolher…", "Choose…")) { service.chooseOutputFolder() }
                 }
             }
-            Toggle(lang.t("Mostrar só na barra de menus", "Show only in the menu bar"), isOn: $hideDockIcon)
+            Toggle(lang.t("Ocultar ícone do Dock", "Hide Dock icon"), isOn: $hideDockIcon)
                 .onChange(of: hideDockIcon) { onDockVisibilityChange() }
+                .help(lang.t("O Tubo fica só na barra de menus.", "Tubo stays only in the menu bar."))
             LabeledContent(lang.t("Atalho", "Shortcut"), value: "⌥⌘Y")
         }
         .formStyle(.grouped)

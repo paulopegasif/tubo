@@ -23,11 +23,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         )
         registerGlobalShortcut()
 
-        if hidesDockIcon {
-            NSApp.setActivationPolicy(.accessory)
-        } else {
-            openMainWindow()
-        }
+        NSApp.setActivationPolicy(hidesDockIcon ? .accessory : .regular)
+        if !hidesDockIcon { openMainWindow() }
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
@@ -106,21 +103,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     private func present(_ window: NSWindow) {
-        NSApp.setActivationPolicy(.regular)
         NSApp.activate(ignoringOtherApps: true)
         window.makeKeyAndOrderFront(nil)
     }
 
-    func windowWillClose(_ notification: Notification) {
-        let closing = notification.object as? NSWindow
-        applyDockPolicy(ignoring: closing)
-    }
-
-    /// With the Dock icon hidden, the app only shows in the Dock while a window is open.
-    private func applyDockPolicy(ignoring closing: NSWindow? = nil) {
-        let hasWindow = [mainWindow, settingsWindow].compactMap { $0 }
-            .contains { $0 !== closing && ($0.isVisible || $0.isMiniaturized) }
-        NSApp.setActivationPolicy(hidesDockIcon && !hasWindow ? .accessory : .regular)
+    private func applyDockPolicy() {
+        // A window minimized to the Dock would be hard to find once the Dock icon is gone.
+        if hidesDockIcon, mainWindow?.isMiniaturized == true { mainWindow?.deminiaturize(nil) }
+        NSApp.setActivationPolicy(hidesDockIcon ? .accessory : .regular)
+        // Changing the policy deactivates the app, so bring Settings back to the front.
+        DispatchQueue.main.async {
+            if let window = self.settingsWindow, window.isVisible { self.present(window) }
+        }
     }
 
     // MARK: - Global shortcut (⌥⌘Y)
