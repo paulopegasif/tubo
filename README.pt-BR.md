@@ -32,6 +32,10 @@ brew install ffmpeg deno
 
 O YouTube muda com frequência. Vá em **Ajustes → Componentes** e clique em **Atualizar yt-dlp**. Se o vídeo exigir login, escolha seu navegador em **Ajustes → Cookies**.
 
+## Apoie
+
+O Tubo é gratuito. Se ele for útil para você, [me pague um café no Ko-fi](https://ko-fi.com/paulopegasif).
+
 ## Como contribuir
 
 Veja o [CONTRIBUTING.md](CONTRIBUTING.md) para compilar o Tubo ou ajudar no projeto.

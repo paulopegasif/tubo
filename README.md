@@ -32,6 +32,10 @@ brew install ffmpeg deno
 
 YouTube changes often. Go to **Settings → Components** and click **Update yt-dlp**. If the video needs sign-in, choose your browser in **Settings → Cookies**.
 
+## Support
+
+Tubo is free. If it's useful to you, you can [buy me a coffee on Ko-fi](https://ko-fi.com/paulopegasif).
+
 ## Contributing
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) to build Tubo or help with it.
