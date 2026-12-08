@@ -1,6 +1,6 @@
 <p align="center"><img src="docs/icon.png" width="128" alt=""></p>
 <h1 align="center">Tubo</h1>
-<p align="center">A small, native Mac app that saves YouTube videos and audio.<br><a href="README.pt-BR.md">Português</a></p>
+<p align="center">A free, open-source YouTube downloader for Mac. Small, native and one click away in your menu bar.<br><a href="README.pt-BR.md">Português</a></p>
 
 <p align="center">
   <img src="docs/window-light.png" width="48%" alt="Tubo window in light mode">
@@ -18,7 +18,7 @@
 
 Requires macOS 14 or later, on Apple silicon or Intel.
 
-1. Download `Tubo-x.y.z.pkg` from [Releases](https://github.com/paulopegasif/tubo/releases) and open it.
+1. Download `Tubo-x.y.z.pkg` from [Releases](https://github.com/paulopegasif/tubo/releases/latest) and open it.
 2. The package isn't notarized by Apple, so macOS blocks it the first time. Go to **System Settings → Privacy & Security** and click **Open Anyway**.
 3. Open Tubo. If yt-dlp is missing, click **Install**.
 

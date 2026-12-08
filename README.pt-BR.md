@@ -1,6 +1,6 @@
 <p align="center"><img src="docs/icon.png" width="128" alt=""></p>
 <h1 align="center">Tubo</h1>
-<p align="center">Um app pequeno e nativo para Mac que salva vídeos e áudios do YouTube.<br><a href="README.md">English</a></p>
+<p align="center">Baixe vídeos e músicas do YouTube no Mac. Grátis, de código aberto e a um clique na barra de menus.<br><a href="README.md">English</a></p>
 
 <p align="center">
   <img src="docs/window-light.png" width="48%" alt="Janela do Tubo no modo claro">
@@ -18,7 +18,7 @@
 
 Requer macOS 14 ou posterior, em Macs com Apple silicon ou Intel.
 
-1. Baixe o `Tubo-x.y.z.pkg` em [Releases](https://github.com/paulopegasif/tubo/releases) e abra.
+1. Baixe o `Tubo-x.y.z.pkg` em [Releases](https://github.com/paulopegasif/tubo/releases/latest) e abra.
 2. O pacote não é notarizado pela Apple, então o macOS o bloqueia na primeira vez. Vá em **Ajustes do Sistema → Privacidade e Segurança** e clique em **Abrir Mesmo Assim**.
 3. Abra o Tubo. Se faltar o yt-dlp, clique em **Instalar**.
 
