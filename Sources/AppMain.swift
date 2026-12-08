@@ -16,6 +16,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     private var hidesDockIcon: Bool { UserDefaults.standard.bool(forKey: DefaultsKey.hideDockIcon) }
 
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        NSApp.setActivationPolicy(hidesDockIcon ? .accessory : .regular)
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         menuBar = MenuBarController(
             openMainWindow: { [weak self] in self?.openMainWindow() },
@@ -23,7 +27,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         )
         registerGlobalShortcut()
 
-        NSApp.setActivationPolicy(hidesDockIcon ? .accessory : .regular)
         if !hidesDockIcon { openMainWindow() }
     }
 

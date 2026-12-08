@@ -30,6 +30,9 @@
     <true/>
     <key>NSAppleEventsUsageDescription</key>
     <string>O Tubo lê o endereço das abas abertas para encontrar o vídeo que você quer baixar. / Tubo reads the address of your open tabs to find the video you want to download.</string>
+    <!-- AppDelegate turns the Dock icon on unless the user hides it. -->
+    <key>LSUIElement</key>
+    <true/>
     <key>LSMultipleInstancesProhibited</key>
     <true/>
     <key>CFBundleLocalizations</key>
