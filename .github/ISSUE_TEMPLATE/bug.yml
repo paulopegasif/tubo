@@ -1,0 +1,22 @@
+name: Bug / Problema
+description: Something doesn't work / Algo não funciona
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Update yt-dlp first (Settings → Components). It fixes most download errors.
+        Atualize o yt-dlp antes (Ajustes → Componentes). Isso resolve a maioria dos erros.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened? / O que aconteceu?
+      description: Include the text under "Details". Never paste cookies. / Inclua o texto de "Detalhes". Nunca cole cookies.
+    validations:
+      required: true
+  - type: input
+    id: versions
+    attributes:
+      label: Tubo, yt-dlp and macOS versions / Versões
+    validations:
+      required: true

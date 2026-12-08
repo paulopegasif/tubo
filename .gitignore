@@ -1,0 +1,25 @@
+# Build output
+build/
+dist/
+
+# Python
+__pycache__/
+.venv/
+
+# Never commit cookies
+cookies*.txt
+
+# macOS and editors
+.DS_Store
+.swiftpm/
+.vscode/
+.idea/
+graphify-out/
+
+# Downloaded media
+*.mp4
+*.mp3
+*.m4a
+*.wav
+*.webm
+*.part

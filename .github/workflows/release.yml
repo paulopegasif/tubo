@@ -1,0 +1,19 @@
+# Push a tag such as v3.0.0 to build the installer and open a draft release.
+name: Release
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check that the tag matches Info.plist
+        run: test "v$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' Packaging/Info.plist)" = "$GITHUB_REF_NAME"
+      - run: Scripts/test.sh
+      - run: Scripts/build.sh
+      - run: gh release create "$GITHUB_REF_NAME" dist/*.pkg dist/*.sha256 --draft --title "Tubo $GITHUB_REF_NAME" --notes-file CHANGELOG.md
+        env:
+          GH_TOKEN: ${{ github.token }}
