@@ -3,6 +3,7 @@ import SwiftUI
 struct ContentView: View {
     @ObservedObject private var service = DownloaderService.shared
     @Environment(\.colorSchemeContrast) private var contrast
+    @State private var queueHeight: CGFloat = 0
     var onOpenSettings: () -> Void
 
     private var lang: AppLanguage { service.language }
@@ -18,12 +19,12 @@ struct ContentView: View {
             } else {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 20) {
-                        if case .failed(let failure) = service.state, failure.kind != .missingYtDlp {
-                            banner { FailureView(service: service, failure: failure) }
+                        if case .failed(let failure) = service.lookup, failure.kind != .missingYtDlp {
+                            banner { FailureView(lookup: failure, service: service, compact: false) }
                         }
                         if let meta = service.metadata {
                             header(meta)
-                        } else if service.state == .fetching {
+                        } else if service.isLookingUp {
                             header(.placeholder).redacted(reason: .placeholder)
                                 .accessibilityLabel(lang.t("Analisando o link", "Looking up the link"))
                         }
@@ -33,8 +34,9 @@ struct ContentView: View {
                 }
             }
         }
-        .frame(minWidth: 560, idealWidth: 620, maxWidth: .infinity, minHeight: 460, idealHeight: 600, maxHeight: .infinity)
         .safeAreaInset(edge: .bottom, spacing: 0) { bottomBar }
+        // Outside the inset, so a growing queue never forces the window to grow.
+        .frame(minWidth: 560, idealWidth: 620, maxWidth: .infinity, minHeight: 520, idealHeight: 660, maxHeight: .infinity)
         .toolbar { toolbar }
         .tint(.tuboTint)
         .animation(.snappy(duration: 0.25), value: isEmpty)
@@ -50,17 +52,17 @@ struct ContentView: View {
                 TextField(lang.t("Link do vídeo ou playlist", "Video or playlist link"), text: $service.currentURL)
                     .textFieldStyle(.plain)
                     .onSubmit { service.fetchMetadata(for: service.currentURL) }
-                    .disabled(service.state.isBusy)
-                if service.state == .fetching {
+                    .disabled(service.isLookingUp)
+                if service.isLookingUp {
                     ProgressView().controlSize(.small)
                 }
-                if !service.currentURL.isEmpty, !isDownloading {
+                if !service.currentURL.isEmpty {
                     Button { service.clear() } label: { Image(systemName: "xmark.circle.fill") }
                         .foregroundStyle(.secondary)
                         .help(lang.t("Limpar", "Clear"))
                         .accessibilityLabel(lang.t("Limpar", "Clear"))
                 }
-                if !service.currentURL.isEmpty, !service.state.isBusy {
+                if !service.currentURL.isEmpty, !service.isLookingUp {
                     Button { service.fetchMetadata(for: service.currentURL) } label: {
                         Image(systemName: "arrow.right.circle.fill").foregroundStyle(Color.tuboTint)
                     }
@@ -77,12 +79,12 @@ struct ContentView: View {
                 Label(lang.t("Detectar aba", "Detect Tab"), systemImage: "safari")
             }
             .help(lang.t("Usar o vídeo aberto no navegador", "Use the video open in your browser"))
-            .disabled(service.state.isBusy || service.isDetecting)
+            .disabled(service.isLookingUp || service.isDetecting)
             Button { service.pasteAndFetch() } label: {
                 Label(lang.t("Colar link", "Paste Link"), systemImage: "doc.on.clipboard")
             }
             .help(lang.t("Colar link", "Paste Link"))
-            .disabled(service.state.isBusy)
+            .disabled(service.isLookingUp)
             Button(action: onOpenSettings) {
                 Label(lang.t("Ajustes", "Settings"), systemImage: "gearshape")
             }
@@ -133,7 +135,7 @@ struct ContentView: View {
                         Text(lang.t("Playlist inteira", "Full playlist")).tag(true)
                     }
                     .pickerStyle(.segmented).labelsHidden().fixedSize().tint(.tuboFill)
-                    .disabled(service.state.isBusy)
+                    .disabled(service.isLookingUp)
                 }
             }
             Spacer(minLength: 0)
@@ -151,7 +153,7 @@ struct ContentView: View {
                 ForEach(gridPresets) { tile($0) }
             }
         }
-        .disabled(service.state.isBusy)
+        .disabled(service.isLookingUp)
     }
 
     /// With every format visible, video goes in the left column and audio in the right.
@@ -201,43 +203,51 @@ struct ContentView: View {
 
     // MARK: - Bottom bar
 
-    private var isDownloading: Bool {
-        switch service.state {
-        case .downloading, .postProcessing: return true
-        default: return false
-        }
-    }
-
     private var bottomBar: some View {
         VStack(spacing: 0) {
             Divider()
-            Group {
-                if isDownloading {
-                    DownloadProgress(service: service)
-                } else {
-                    HStack(spacing: 12) {
-                        if case .completed(let path, let name, let size, let skipped) = service.state {
-                            CompletedLabel(fileName: name, fileSize: size, skipped: skipped, lang: lang)
-                            Spacer(minLength: 8)
-                            Button(lang.t("Mostrar no Finder", "Show in Finder")) { service.revealInFinder(path: path) }
-                                .secondaryButton().tint(nil).fixedSize()
-                        } else {
-                            FolderMenu(service: service)
-                            Spacer()
-                        }
-                        Button(lang.t("Baixar", "Download")) { service.startDownload() }
-                            .primaryButton()
-                            .fixedSize()
-                            .keyboardShortcut(.return, modifiers: .command)
-                            .disabled(service.currentURL.isEmpty || service.state.isBusy || !service.dependencies.hasRequiredTools)
-                    }
-                    .controlSize(.large)
-                }
+            if !service.queue.isEmpty {
+                queue
+                Divider()
             }
+            HStack(spacing: 12) {
+                FolderMenu(service: service)
+                Spacer()
+                Button(downloadTitle) { service.enqueueDownload() }
+                    .primaryButton()
+                    .fixedSize()
+                    .keyboardShortcut(.return, modifiers: .command)
+                    .disabled(service.currentURL.isEmpty || service.isLookingUp || isQueued
+                              || !service.dependencies.hasRequiredTools)
+            }
+            .controlSize(.large)
             .padding(.horizontal, 20)
             .padding(.vertical, 12)
         }
         .background(.bar)
+    }
+
+    private var isQueued: Bool { service.isQueued(service.selectedPreset) }
+
+    private var downloadTitle: String {
+        if isQueued { return lang.t("Já está na fila", "Already in Queue") }
+        return service.hasPendingDownloads ? lang.t("Adicionar à fila", "Add to Queue") : lang.t("Baixar", "Download")
+    }
+
+    private var queue: some View {
+        VStack(spacing: 8) {
+            QueueHeader(service: service).padding(.horizontal, 20)
+            ScrollView {
+                VStack(spacing: 12) {
+                    ForEach(service.sortedQueue) { QueueRow(service: service, item: $0, showsDetails: true) }
+                }
+                .padding(.horizontal, 20)
+                .onGeometryChange(for: CGFloat.self, of: \.size.height) { queueHeight = $0 }
+            }
+            // As tall as its rows, up to about three of them.
+            .frame(height: min(queueHeight, 180))
+        }
+        .padding(.vertical, 12)
     }
 }
 

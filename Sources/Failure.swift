@@ -2,7 +2,7 @@ import Foundation
 
 /// A failure the user can understand and act on, plus the raw tool output.
 struct Failure: Equatable, Sendable {
-    enum Kind: CaseIterable, Sendable {
+    enum Kind: Sendable {
         case invalidURL, signInRequired, outdatedTool, unavailable, notStarted, network, timeout
         case diskFull, folderUnavailable, cookiesUnreadable, missingCookiesFile
         case missingYtDlp, missingFFmpeg, unknown
@@ -11,7 +11,10 @@ struct Failure: Equatable, Sendable {
     let kind: Kind
     var details = ""
 
-    var offersCookies: Bool { kind == .signInRequired }
+    /// Also true when an old yt-dlp took the blame for a sign-in error.
+    var offersCookies: Bool {
+        kind == .signInRequired || (kind == .outdatedTool && Self.classify(details) == .signInRequired)
+    }
     var offersUpdate: Bool { [.outdatedTool, .unknown, .unavailable, .signInRequired].contains(kind) }
     var offersInstall: Bool { kind == .missingYtDlp || kind == .missingFFmpeg }
 

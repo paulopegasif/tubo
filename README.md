@@ -11,6 +11,7 @@
 - **Video** in MP4 up to 4K, converted when needed so it plays in QuickTime.
 - **Audio** in MP3, M4A or WAV.
 - **Playlists**, or just the one video.
+- **Download queue.** Keep adding videos while one is downloading.
 - **Light and dark mode**, in English and Portuguese.
 - **No tracking.** Tubo has no accounts, ads or analytics.
 

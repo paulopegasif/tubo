@@ -174,20 +174,48 @@ struct DependencyStatus: Sendable {
     }
 }
 
-enum DownloadState: Equatable {
+/// What is happening with the link in the text field. Downloads have their own state.
+enum LookupState: Equatable {
     case idle
     case fetching
+    case failed(Failure)
+}
+
+/// One entry of the download queue. Keeps the choices made when it was added,
+/// so changing a setting or retrying another item never affects it.
+struct DownloadItem: Identifiable, Equatable {
+    let id = UUID()
+    let url: String
+    let title: String
+    let thumbnailURL: URL?
+    let preset: DownloadPreset
+    let wholePlaylist: Bool
+    var folder: URL
+    var cookies: BrowserCookieOption
+    var state: DownloadState = .waiting
+}
+
+enum DownloadState: Equatable {
+    case waiting
     case downloading(progress: Double, speed: String, eta: String, downloaded: String, total: String, stage: String)
     case postProcessing(stage: String)
     /// `skipped` is true when some playlist items could not be downloaded.
     case completed(filePath: String, fileName: String, fileSize: String, skipped: Bool)
     case failed(Failure)
 
-    var isBusy: Bool {
+    var isActive: Bool {
         switch self {
-        case .fetching, .downloading, .postProcessing: return true
+        case .downloading, .postProcessing: return true
         default: return false
         }
+    }
+
+    /// Waiting or downloading.
+    var isPending: Bool { self == .waiting || isActive }
+
+    var isFailed: Bool {
+        if case .failed = self { return true }
+        return false
     }
 }
 

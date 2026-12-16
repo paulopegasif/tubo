@@ -4,7 +4,6 @@ import AppKit
 struct DetectedYouTubeSource: Equatable, Sendable {
     let url: String
     let sourceName: String // e.g., "Safari", "Google Chrome", "Clipboard"
-    let pageTitle: String?
     let isFromBrowser: Bool
 }
 
@@ -86,9 +85,10 @@ final class BrowserDetector {
                 switch await runAppleScript(script(browser)) {
                 case .success(let output):
                     for line in output.components(separatedBy: .newlines) {
-                        if let tab = parseScriptOutput(line), Self.isYouTubeVideoURL(tab.url) {
+                        let url = line.trimmingCharacters(in: .whitespaces)
+                        if Self.isYouTubeVideoURL(url) {
                             return .found(DetectedYouTubeSource(
-                                url: tab.url, sourceName: browser.appName, pageTitle: tab.title, isFromBrowser: true
+                                url: url, sourceName: browser.appName, isFromBrowser: true
                             ))
                         }
                     }
@@ -103,7 +103,7 @@ final class BrowserDetector {
 
         if let clip = NSPasteboard.general.string(forType: .string)?.trimmingCharacters(in: .whitespacesAndNewlines),
            Self.isYouTubeVideoURL(clip) {
-            return .found(DetectedYouTubeSource(url: clip, sourceName: "Clipboard", pageTitle: nil, isFromBrowser: false))
+            return .found(DetectedYouTubeSource(url: clip, sourceName: "Clipboard", isFromBrowser: false))
         }
         return deniedBrowser.map { .permissionDenied(browserName: $0) } ?? .notFound
     }
@@ -115,7 +115,7 @@ final class BrowserDetector {
             tell application "\(browser.appName)"
                 if (count of windows) > 0 then
                     set t to current tab of front window
-                    return (URL of t) & "|||" & (name of t)
+                    return URL of t
                 end if
             end tell
             return ""
@@ -125,7 +125,7 @@ final class BrowserDetector {
             tell application "\(browser.appName)"
                 if (count of windows) > 0 then
                     set t to active tab of front window
-                    return (URL of t) & "|||" & (title of t)
+                    return URL of t
                 end if
             end tell
             return ""
@@ -141,7 +141,7 @@ final class BrowserDetector {
                 set outLines to ""
                 if (count of windows) > 0 then
                     repeat with t in tabs of front window
-                        set outLines to outLines & (URL of t) & "|||" & (name of t) & linefeed
+                        set outLines to outLines & (URL of t) & linefeed
                     end repeat
                 end if
                 return outLines
@@ -153,7 +153,7 @@ final class BrowserDetector {
                 set outLines to ""
                 if (count of windows) > 0 then
                     repeat with t in tabs of front window
-                        set outLines to outLines & (URL of t) & "|||" & (title of t) & linefeed
+                        set outLines to outLines & (URL of t) & linefeed
                     end repeat
                 end if
                 return outLines
@@ -174,15 +174,5 @@ final class BrowserDetector {
         let result = await ProcessRunner.run("/usr/bin/osascript", ["-e", source], timeout: 30)
         if result.succeeded { return .success(result.text) }
         return result.stderr.contains("-1743") ? .permissionDenied : .failed
-    }
-
-    private func parseScriptOutput(_ raw: String) -> (url: String, title: String?)? {
-        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return nil }
-        let parts = trimmed.components(separatedBy: "|||")
-        let url = parts[0].trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !url.isEmpty else { return nil }
-        let title = parts.count > 1 ? parts[1].trimmingCharacters(in: .whitespacesAndNewlines) : nil
-        return (url, title?.isEmpty == true ? nil : title)
     }
 }

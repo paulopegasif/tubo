@@ -18,7 +18,8 @@ final class DownloaderService: ObservableObject {
     @Published private(set) var permissionDeniedBrowser: String?
     @Published private(set) var isDetecting = false
     @Published private(set) var metadata: VideoMetadata?
-    @Published private(set) var state: DownloadState = .idle
+    @Published private(set) var lookup: LookupState = .idle
+    @Published private(set) var queue: [DownloadItem] = []
 
     @Published var language: AppLanguage {
         didSet { defaults.set(language.rawValue, forKey: DefaultsKey.language) }
@@ -37,14 +38,27 @@ final class DownloaderService: ObservableObject {
     }
     @Published var downloadFullPlaylist = false
 
-    private let defaults = UserDefaults.standard
+    private let defaults: UserDefaults
+    private let customSearchPaths: [String]?
     private let appSupportBinDir: URL
     private var lastFetchedURL: String?
-    private var task: Task<Void, Never>?
-    /// Identifies the running operation. Output from an older one is ignored.
-    private var operation = UUID()
+    private var lookupTask: Task<Void, Never>?
+    /// Identifies the running lookup. The result of an older one is ignored.
+    private var lookupID = UUID()
+    /// Stays set until the tool has really stopped, so two downloads never overlap.
+    private var downloadTask: Task<Void, Never>?
+    private var activeID: DownloadItem.ID?
+    /// No download starts while this is true.
+    private var isReplacingYtDlp = false {
+        didSet { if !isReplacingYtDlp { startNextDownload() } }
+    }
+    private let customInstaller: (() async throws -> Void)?
 
-    init() {
+    /// Tests pass their own settings, folder of tools and yt-dlp installer.
+    init(defaults: UserDefaults = .standard, searchPaths: [String]? = nil, installer: (() async throws -> Void)? = nil) {
+        customInstaller = installer
+        self.defaults = defaults
+        customSearchPaths = searchPaths
         let fm = FileManager.default
         let home = fm.homeDirectoryForCurrentUser
         let movies = fm.urls(for: .moviesDirectory, in: .userDomainMask).first ?? home.appendingPathComponent("Movies")
@@ -91,6 +105,7 @@ final class DownloaderService: ObservableObject {
     // MARK: - Dependencies
 
     private func searchPaths() -> [String] {
+        if let customSearchPaths { return customSearchPaths }
         let home = FileManager.default.homeDirectoryForCurrentUser.path
         let python = (12...15).map { "/Library/Frameworks/Python.framework/Versions/3.\($0)/bin" }
         let inherited = (ProcessInfo.processInfo.environment["PATH"] ?? "").split(separator: ":").map(String.init)
@@ -133,26 +148,35 @@ final class DownloaderService: ObservableObject {
 
     /// Installs what is missing. With `updateYtDlp`, also fetches the latest yt-dlp into
     /// Tubo's own folder, which takes priority over any other copy on this Mac.
-    func installMissingDependencies(updateYtDlp: Bool = false, thenRetry: Bool = false) {
-        guard !isInstallingDeps, !state.isBusy else { return }
+    /// `onUpdate` runs once the new yt-dlp is in place, even if its version is the same.
+    func installMissingDependencies(updateYtDlp: Bool = false, onUpdate: (() -> Void)? = nil) {
+        guard !isInstallingDeps else { return }
         isInstallingDeps = true
         Task {
-            let previousVersion = dependencies.ytDlpVersion
-            installLog = await performInstall(updateYtDlp: updateYtDlp)
+            installLog = await performInstall(updateYtDlp: updateYtDlp, onUpdate: onUpdate)
             await refreshDependencies()
             isInstallingDeps = false
-            if thenRetry, case .failed = state, dependencies.ytDlpVersion != previousVersion { retry() }
         }
     }
 
-    private func performInstall(updateYtDlp: Bool) async -> String {
+    private func performInstall(updateYtDlp: Bool, onUpdate: (() -> Void)?) async -> String {
         if updateYtDlp || dependencies.ytDlpPath == nil {
+            // Let running tools finish with the version they started with.
+            isReplacingYtDlp = true
+            defer { isReplacingYtDlp = false }
+            await lookupTask?.value
+            if let downloadTask {
+                installLog = language.t("Esperando o download atual terminar…", "Waiting for the current download to finish…")
+                await downloadTask.value
+            }
             installLog = language.t("Baixando o yt-dlp…", "Downloading yt-dlp…")
             do {
-                try await installYtDlp()
+                if let customInstaller { try await customInstaller() } else { try await installYtDlp() }
             } catch {
                 return language.t("Não foi possível instalar o yt-dlp: ", "Couldn't install yt-dlp: ") + error.localizedDescription
             }
+            await refreshDependencies()
+            onUpdate?()
         }
 
         var packages: [String] = []
@@ -218,7 +242,7 @@ final class DownloaderService: ObservableObject {
     // MARK: - Finding the link
 
     func detectOpenYouTubeVideoAndFetch(forceRefresh: Bool = false) {
-        guard !state.isBusy, !isDetecting else { return }
+        guard !isLookingUp, !isDetecting else { return }
         isDetecting = true
         permissionDeniedBrowser = nil
         let urlBefore = currentURL
@@ -227,7 +251,7 @@ final class DownloaderService: ObservableObject {
             let outcome = await BrowserDetector.shared.detectActiveYouTubeURL()
             isDetecting = false
             // The user may have typed a link or started something while we were looking.
-            guard !state.isBusy, currentURL == urlBefore else { return }
+            guard !isLookingUp, currentURL == urlBefore else { return }
             switch outcome {
             case .found(let source):
                 if forceRefresh || source.url != lastFetchedURL || metadata == nil {
@@ -243,23 +267,22 @@ final class DownloaderService: ObservableObject {
     }
 
     func pasteAndFetch() {
-        guard !state.isBusy, let clip = NSPasteboard.general.string(forType: .string), !clip.isEmpty else { return }
+        guard !isLookingUp, let clip = NSPasteboard.general.string(forType: .string), !clip.isEmpty else { return }
         fetchMetadata(for: String(clip.prefix(2048)))
     }
 
     func clear() {
-        cancelCurrentOperation()
+        cancelLookup()
         currentURL = ""
         detectedSource = nil
         metadata = nil
         lastFetchedURL = nil
-        state = .idle
     }
 
     // MARK: - Metadata
 
     func fetchMetadata(for rawURL: String) {
-        cancelCurrentOperation()
+        cancelLookup()
         let trimmed = rawURL.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         currentURL = trimmed
@@ -270,27 +293,27 @@ final class DownloaderService: ObservableObject {
 
         guard let url = BrowserDetector.webURL(from: trimmed)?.absoluteString else { return fail(.invalidURL) }
         guard let ytDlp = dependencies.ytDlpPath else { return fail(.missingYtDlp) }
-        guard let cookies = cookieArguments() else { return fail(.missingCookiesFile) }
+        guard let cookies = cookieArguments(selectedCookie) else { return fail(.missingCookiesFile) }
 
         currentURL = url
         lastFetchedURL = url
-        state = .fetching
-        let id = operation
+        lookup = .fetching
+        let id = lookupID
         let env = processEnvironment()
-        let args = Self.commonArguments + ["--dump-single-json", "--flat-playlist", "--socket-timeout", "20"]
+        let args = commonArguments() + ["--dump-single-json", "--flat-playlist", "--socket-timeout", "20"]
             + cookies + ["--", url]
 
-        task = Task {
+        lookupTask = Task {
             let result = await ProcessRunner.run(ytDlp, args, environment: env, timeout: 180)
             let parsed = await Task.detached { VideoMetadata(json: result.stdout) }.value
-            guard id == operation else { return }
+            guard id == lookupID else { return }
             if result.timedOut {
                 fail(.timeout)
             } else if result.succeeded, let parsed {
                 metadata = parsed
                 downloadFullPlaylist = parsed.isPlaylist && !canChooseSingleVideo
                 ensureValidPreset()
-                state = .idle
+                lookup = .idle
             } else {
                 fail(Failure.classify(result.stderr, ytDlpVersion: dependencies.ytDlpVersion), details: result.stderr)
             }
@@ -298,93 +321,200 @@ final class DownloaderService: ObservableObject {
     }
 
     /// `--ignore-config` keeps a personal yt-dlp config from changing the output we parse.
-    private static let commonArguments = ["--ignore-config", "--no-warnings", "--remote-components", "ejs:github"]
+    private func commonArguments() -> [String] {
+        var args = ["--ignore-config", "--no-warnings", "--remote-components", "ejs:github"]
+        // yt-dlp looks only for Deno unless told otherwise.
+        if dependencies.denoPath == nil, let node = dependencies.nodePath { args += ["--js-runtimes", "node:\(node)"] }
+        return args
+    }
 
     /// Nil when cookies.txt is selected but doesn't exist.
-    private func cookieArguments() -> [String]? {
-        switch selectedCookie {
+    private func cookieArguments(_ source: BrowserCookieOption) -> [String]? {
+        switch source {
         case .none:
             return []
         case .cookieFile:
             let path = outputDirectory.appendingPathComponent("cookies.txt").path
             return FileManager.default.fileExists(atPath: path) ? ["--cookies", path] : nil
         case .chrome, .safari, .firefox, .brave:
-            return ["--cookies-from-browser", selectedCookie.rawValue]
+            return ["--cookies-from-browser", source.rawValue]
         }
     }
 
-    // MARK: - Download
+    // MARK: - Queue
 
-    func startDownload() {
-        guard !state.isBusy else { return }
-        let trimmed = currentURL.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let url = BrowserDetector.webURL(from: trimmed)?.absoluteString else { return fail(.invalidURL) }
-        guard let ytDlp = dependencies.ytDlpPath else { return fail(.missingYtDlp) }
-        guard let cookies = cookieArguments() else { return fail(.missingCookiesFile) }
-        guard prepareOutputDirectory() else { return fail(.folderUnavailable) }
+    /// What needs attention first: the active download, failures, waiting items, then the latest results.
+    var sortedQueue: [DownloadItem] {
+        queue.filter { $0.state.isActive } + queue.filter { $0.state.isFailed }
+            + queue.filter { $0.state == .waiting }
+            + queue.reversed().filter { !$0.state.isPending && !$0.state.isFailed }
+    }
 
-        let preset = selectedPreset
-        let tools = dependencies
-        guard preset.isVideo || (tools.ffmpegPath != nil && tools.ffprobePath != nil) else { return fail(.missingFFmpeg) }
+    var pendingCount: Int { queue.filter { $0.state.isPending }.count }
+    var hasPendingDownloads: Bool { pendingCount > 0 }
+    var isLookingUp: Bool { lookup == .fetching }
 
-        cancelCurrentOperation()
-        let id = operation
-        let env = processEnvironment()
-        let wholePlaylist = metadata?.isPlaylist == true && downloadFullPlaylist
+    /// The text field's link in the form used everywhere else, or nil if it isn't a web link.
+    private var normalizedURL: String? { BrowserDetector.webURL(from: currentURL)?.absoluteString }
 
-        var args = Self.commonArguments + [
-            "--newline", "--progress", "--ignore-errors",
-            "--retries", "10", "--fragment-retries", "10", "--socket-timeout", "30",
-            "--windows-filenames",
-            "--paths", "home:\(outputDirectory.path)",
-            "-o", preset.outputTemplate,
-            "--progress-template", "download:DLPROG|%(progress.downloaded_bytes)s|%(progress.total_bytes)s|%(progress.total_bytes_estimate)s|%(progress.speed)s|%(progress.eta)s|%(info.vcodec)s",
-            "--progress-template", "postprocess:PPROG|%(progress.postprocessor)s",
-            "--print", "after_move:FINALPATH:%(filepath)s",
-            wholePlaylist ? "--yes-playlist" : "--no-playlist"
-        ]
-        if let ffmpeg = tools.ffmpegPath { args += ["--ffmpeg-location", ffmpeg] }
-        args += preset.formatArguments(hasFFmpeg: tools.ffmpegPath != nil) + cookies + ["--", url]
+    /// True when the current link is already waiting or downloading in this format.
+    func isQueued(_ preset: DownloadPreset) -> Bool {
+        guard let url = normalizedURL else { return false }
+        let wholePlaylist = wantsWholePlaylist(url)
+        return queue.contains {
+            $0.state.isPending && $0.url == url && $0.preset == preset
+                && $0.wholePlaylist == wholePlaylist && $0.folder == outputDirectory
+        }
+    }
 
-        state = .downloading(progress: 0, speed: "", eta: "", downloaded: "", total: "",
-                             stage: language.t("Preparando…", "Preparing…"))
+    private func wantsWholePlaylist(_ url: String) -> Bool {
+        if url == lastFetchedURL, let metadata { return metadata.isPlaylist && downloadFullPlaylist }
+        // Not looked up: only a link to a playlist itself asks for all of it.
+        return BrowserDetector.isYouTubeVideoURL(url) && !BrowserDetector.pointsToSingleVideo(url)
+    }
 
-        task = Task {
+    private func makeItem(url: String, preset: DownloadPreset) -> DownloadItem {
+        // The link may have been edited since the last lookup.
+        let meta = url == lastFetchedURL ? metadata : nil
+        return DownloadItem(
+            url: url, title: meta?.title ?? url, thumbnailURL: meta?.thumbnailURL, preset: preset,
+            wholePlaylist: wantsWholePlaylist(url), folder: outputDirectory, cookies: selectedCookie
+        )
+    }
+
+    /// Adds the current link to the queue. It starts right away when nothing else is downloading.
+    func enqueueDownload() {
+        guard !isLookingUp else { return }
+        guard let url = normalizedURL else { return fail(.invalidURL) }
+        guard !isQueued(selectedPreset) else { return }
+        queue.append(makeItem(url: url, preset: selectedPreset))
+        startNextDownload()
+    }
+
+    /// Cancels the item if it is downloading and takes it off the queue.
+    func remove(_ id: DownloadItem.ID) {
+        if id == activeID { downloadTask?.cancel() }
+        queue.removeAll { $0.id == id }
+    }
+
+    func clearFinished() {
+        queue.removeAll { !$0.state.isPending }
+    }
+
+    func cancelAll() {
+        cancelLookup()
+        downloadTask?.cancel()
+        queue.removeAll { $0.state.isPending }
+    }
+
+    /// Runs a failed item again in its original place, optionally with a browser's cookies.
+    /// Those cookies are for this item only; Settings and the other items stay as they are.
+    func retry(_ id: DownloadItem.ID, with cookie: BrowserCookieOption? = nil) {
+        guard let index = queue.firstIndex(where: { $0.id == id }),
+              case .failed(let failure) = queue[index].state else { return }
+        if let cookie {
+            queue[index].cookies = cookie
+        } else if queue[index].cookies == .none || [.cookiesUnreadable, .missingCookiesFile].contains(failure.kind) {
+            // The user may have fixed the problem in Settings.
+            queue[index].cookies = selectedCookie
+        }
+        if failure.kind == .folderUnavailable { queue[index].folder = outputDirectory }
+        queue[index].state = .waiting
+        startNextDownload()
+    }
+
+    /// After a yt-dlp update, every item that failed because of the old version deserves another try.
+    func retryAfterUpdate(_ id: DownloadItem.ID) {
+        for item in queue {
+            if case .failed(let failure) = item.state, item.id == id || failure.kind == .outdatedTool { retry(item.id) }
+        }
+    }
+
+    /// Downloads run one at a time. A failed item doesn't hold back the ones after it.
+    private func startNextDownload() {
+        guard downloadTask == nil, !isReplacingYtDlp,
+              let item = queue.first(where: { $0.state == .waiting }) else { return }
+        activeID = item.id
+        downloadTask = Task {
             // Keep the Mac from idle-sleeping in the middle of a long download.
             let activity = ProcessInfo.processInfo.beginActivity(
                 options: [.userInitiated, .idleSystemSleepDisabled], reason: "Downloading"
             )
-            defer { ProcessInfo.processInfo.endActivity(activity) }
-
-            let saved = SavedFiles()
-            let result = await ProcessRunner.run(ytDlp, args, environment: env) { line in
-                if line.hasPrefix("FINALPATH:") {
-                    saved.append(String(line.dropFirst("FINALPATH:".count)))
-                } else {
-                    DispatchQueue.main.async {
-                        MainActor.assumeIsolated { self.handleProgress(line, operation: id) }
-                    }
-                }
-            }
-            guard id == operation else { return }
-
-            let files = saved.paths.filter { FileManager.default.fileExists(atPath: $0) }
-            // A playlist with a few unavailable videos is still a success for the rest.
-            guard let last = files.last, result.succeeded || wholePlaylist else {
-                return fail(Failure.classify(result.stderr, ytDlpVersion: dependencies.ytDlpVersion), details: result.stderr)
-            }
-
-            if let ffmpeg = tools.ffmpegPath, let ffprobe = tools.ffprobePath {
-                for file in files where file.lowercased().hasSuffix(".mp4") {
-                    await ensureQuickTimeCompatible(file, ffmpeg: ffmpeg, ffprobe: ffprobe, env: env, operation: id)
-                    guard id == operation else { return }
-                }
-            }
-            finish(files: files, last: last, skipped: !result.succeeded)
+            let outcome = await download(item)
+            ProcessInfo.processInfo.endActivity(activity)
+            // No effect if the item was cancelled, since it already left the queue.
+            setState(outcome, of: item.id)
+            activeID = nil
+            downloadTask = nil
+            startNextDownload()
         }
     }
 
-    private func finish(files: [String], last: String, skipped: Bool) {
+    private func setState(_ state: DownloadState, of id: DownloadItem.ID) {
+        guard let index = queue.firstIndex(where: { $0.id == id }) else { return }
+        queue[index].state = state
+    }
+
+    // MARK: - Download
+
+    private func download(_ item: DownloadItem) async -> DownloadState {
+        func failed(_ kind: Failure.Kind, details: String = "") -> DownloadState {
+            .failed(Failure(kind: kind, details: String(details.suffix(4000))))
+        }
+        let preset = item.preset
+        let tools = dependencies
+        guard let ytDlp = tools.ytDlpPath else { return failed(.missingYtDlp) }
+        guard let cookies = cookieArguments(item.cookies) else { return failed(.missingCookiesFile) }
+        guard prepareDirectory(item.folder) else { return failed(.folderUnavailable) }
+        guard preset.isVideo || (tools.ffmpegPath != nil && tools.ffprobePath != nil) else { return failed(.missingFFmpeg) }
+
+        let id = item.id
+        let env = processEnvironment()
+        // The codec comes from the site. Printed as JSON, it can't break the line and fake another one.
+        var args = commonArguments() + [
+            "--newline", "--progress", "--ignore-errors",
+            "--retries", "10", "--fragment-retries", "10", "--socket-timeout", "30",
+            "--windows-filenames",
+            "--paths", "home:\(item.folder.path)",
+            "-o", preset.outputTemplate,
+            "--progress-template", "download:DLPROG|%(progress.downloaded_bytes)s|%(progress.total_bytes)s|%(progress.total_bytes_estimate)s|%(progress.speed)s|%(progress.eta)s|%(info.vcodec)j",
+            "--progress-template", "postprocess:PPROG|%(progress.postprocessor)s",
+            "--print", "after_move:FINALPATH:%(filepath)s",
+            item.wholePlaylist ? "--yes-playlist" : "--no-playlist"
+        ]
+        if let ffmpeg = tools.ffmpegPath { args += ["--ffmpeg-location", ffmpeg] }
+        args += preset.formatArguments(hasFFmpeg: tools.ffmpegPath != nil) + cookies + ["--", item.url]
+
+        setState(.downloading(progress: 0, speed: "", eta: "", downloaded: "", total: "",
+                              stage: language.t("Preparando…", "Preparing…")), of: id)
+
+        let saved = SavedFiles()
+        let result = await ProcessRunner.run(ytDlp, args, environment: env) { line in
+            if line.hasPrefix("FINALPATH:") {
+                saved.append(String(line.dropFirst("FINALPATH:".count)))
+            } else {
+                DispatchQueue.main.async {
+                    MainActor.assumeIsolated { self.handleProgress(line, of: id) }
+                }
+            }
+        }
+
+        // These files may be converted in place, so accept only what is really in the chosen folder.
+        let files = saved.paths.filter { item.folder.directlyContains($0) && FileManager.default.fileExists(atPath: $0) }
+        // A playlist with a few unavailable videos is still a success for the rest.
+        guard let last = files.last, result.succeeded || item.wholePlaylist else {
+            return failed(Failure.classify(result.stderr, ytDlpVersion: tools.ytDlpVersion), details: result.stderr)
+        }
+
+        if let ffmpeg = tools.ffmpegPath, let ffprobe = tools.ffprobePath {
+            for file in files where file.lowercased().hasSuffix(".mp4") && !Task.isCancelled {
+                await ensureQuickTimeCompatible(file, ffmpeg: ffmpeg, ffprobe: ffprobe, env: env, item: id)
+            }
+        }
+        return completed(files: files, last: last, skipped: !result.succeeded)
+    }
+
+    private func completed(files: [String], last: String, skipped: Bool) -> DownloadState {
         let bytes = files.reduce(0.0) { total, path in
             let size = (try? FileManager.default.attributesOfItem(atPath: path))?[.size] as? Int64
             return total + Double(size ?? 0)
@@ -392,19 +522,20 @@ final class DownloaderService: ObservableObject {
         let name = files.count == 1
             ? (last as NSString).lastPathComponent
             : language.t("\(files.count) arquivos", "\(files.count) files")
-        state = .completed(filePath: last, fileName: name, fileSize: Formatters.bytes(bytes), skipped: skipped)
+        return .completed(filePath: last, fileName: name, fileSize: Formatters.bytes(bytes), skipped: skipped)
     }
 
-    private func handleProgress(_ line: String, operation id: UUID) {
-        guard id == operation, state.isBusy else { return }
+    private func handleProgress(_ line: String, of id: DownloadItem.ID) {
+        // Output can still arrive after the item was cancelled or finished.
+        guard queue.contains(where: { $0.id == id && $0.state.isActive }) else { return }
         let parts = line.components(separatedBy: "|")
 
         if parts[0] == "PPROG", parts.count >= 2 {
             switch parts[1] {
             case "Merger":
-                state = .postProcessing(stage: language.t("Juntando vídeo e áudio…", "Merging video and audio…"))
+                setState(.postProcessing(stage: language.t("Juntando vídeo e áudio…", "Merging video and audio…")), of: id)
             case "ExtractAudio":
-                state = .postProcessing(stage: language.t("Convertendo áudio…", "Converting audio…"))
+                setState(.postProcessing(stage: language.t("Convertendo áudio…", "Converting audio…")), of: id)
             default:
                 break
             }
@@ -415,28 +546,28 @@ final class DownloaderService: ObservableObject {
             let done = number(1) ?? 0
             let total = number(2) ?? number(3) ?? 0
             let eta = number(5).map(Int.init)
-            state = .downloading(
+            setState(.downloading(
                 progress: total > 0 ? min(1, done / total) : 0,
                 speed: number(4).map { Formatters.bytes($0) + "/s" } ?? "",
                 eta: eta.map { String(format: "%d:%02d", $0 / 60, $0 % 60) } ?? "",
                 downloaded: Formatters.bytes(done),
                 total: total > 0 ? Formatters.bytes(total) : "",
-                stage: parts[6] == "none"
+                stage: parts[6] == "\"none\""
                     ? language.t("Baixando áudio", "Downloading audio")
                     : language.t("Baixando vídeo", "Downloading video")
-            )
+            ), of: id)
         }
     }
 
     /// Converts VP9/AV1/Opus files so QuickTime can play them.
     /// The original is replaced only after a successful conversion.
     private func ensureQuickTimeCompatible(
-        _ file: String, ffmpeg: String, ffprobe: String, env: [String: String], operation id: UUID
+        _ file: String, ffmpeg: String, ffprobe: String, env: [String: String], item id: DownloadItem.ID
     ) async {
         let probe = await ProcessRunner.run(
             ffprobe, ["-v", "quiet", "-print_format", "json", "-show_streams", file], environment: env, timeout: 60
         )
-        guard id == operation, probe.succeeded,
+        guard !Task.isCancelled, probe.succeeded,
               let json = try? JSONSerialization.jsonObject(with: probe.stdout) as? [String: Any],
               let streams = json["streams"] as? [[String: Any]] else { return }
 
@@ -447,7 +578,7 @@ final class DownloaderService: ObservableObject {
         let convertAudio = codec("audio").map { !["aac", "alac", "mp3"].contains($0) } ?? false
         guard convertVideo || convertAudio else { return }
 
-        state = .postProcessing(stage: language.t("Convertendo para o QuickTime…", "Converting for QuickTime…"))
+        setState(.postProcessing(stage: language.t("Convertendo para o QuickTime…", "Converting for QuickTime…")), of: id)
         let temp = (file as NSString).deletingPathExtension + ".converting.mp4"
         let args = ["-nostdin", "-v", "error", "-y", "-i", file]
             + (convertVideo ? ["-c:v", "libx264", "-preset", "fast", "-crf", "20", "-pix_fmt", "yuv420p"] : ["-c:v", "copy"])
@@ -461,34 +592,34 @@ final class DownloaderService: ObservableObject {
         try? FileManager.default.removeItem(atPath: temp)
     }
 
-    // MARK: - State
+    // MARK: - Lookup state
 
     private func fail(_ kind: Failure.Kind, details: String = "") {
-        state = .failed(Failure(kind: kind, details: String(details.suffix(4000))))
+        lookup = .failed(Failure(kind: kind, details: String(details.suffix(4000))))
     }
 
-    /// Repeats whichever step failed, optionally with a browser's cookies.
-    func retry(with cookie: BrowserCookieOption? = nil) {
+    func retryLookup(with cookie: BrowserCookieOption? = nil) {
+        guard case .failed = lookup else { return }
         if let cookie { selectedCookie = cookie }
-        if metadata == nil { fetchMetadata(for: currentURL) } else { startDownload() }
+        fetchMetadata(for: currentURL)
     }
 
-    func cancelCurrentOperation() {
-        operation = UUID()
-        task?.cancel()
-        task = nil
-        if state.isBusy { state = .idle }
+    private func cancelLookup() {
+        lookupID = UUID()
+        lookupTask?.cancel()
+        lookupTask = nil
+        lookup = .idle
     }
 
     // MARK: - Folder
 
-    private func prepareOutputDirectory() -> Bool {
+    private func prepareDirectory(_ folder: URL) -> Bool {
         let fm = FileManager.default
         // Don't recreate the folder of an ejected drive as a plain directory in /Volumes.
-        let parts = outputDirectory.pathComponents
+        let parts = folder.pathComponents
         if parts.count > 2, parts[1] == "Volumes", !fm.fileExists(atPath: "/Volumes/\(parts[2])") { return false }
-        try? fm.createDirectory(at: outputDirectory, withIntermediateDirectories: true)
-        return fm.isWritableFile(atPath: outputDirectory.path)
+        try? fm.createDirectory(at: folder, withIntermediateDirectories: true)
+        return fm.isWritableFile(atPath: folder.path)
     }
 
     func chooseOutputFolder() {
@@ -503,7 +634,7 @@ final class DownloaderService: ObservableObject {
     }
 
     func showOutputFolder() {
-        if prepareOutputDirectory() { NSWorkspace.shared.open(outputDirectory) }
+        if prepareDirectory(outputDirectory) { NSWorkspace.shared.open(outputDirectory) }
     }
 
     func revealInFinder(path: String) {
@@ -512,6 +643,13 @@ final class DownloaderService: ObservableObject {
         } else {
             showOutputFolder()
         }
+    }
+}
+
+extension URL {
+    func directlyContains(_ path: String) -> Bool {
+        URL(fileURLWithPath: path).deletingLastPathComponent().resolvingSymlinksInPath().path
+            == resolvingSymlinksInPath().path
     }
 }
 
@@ -576,7 +714,7 @@ extension VideoMetadata {
             uploader: json["uploader"] as? String ?? json["channel"] as? String ?? "YouTube",
             durationSeconds: (json["duration"] as? NSNumber)?.intValue,
             viewCount: (json["view_count"] as? NSNumber)?.intValue,
-            thumbnailURL: thumbnail.flatMap { URL(string: $0) },
+            thumbnailURL: thumbnail.flatMap(BrowserDetector.webURL),
             isPlaylist: !entries.isEmpty,
             playlistCount: entries.count,
             maxVideoHeight: heights.max(),

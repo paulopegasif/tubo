@@ -93,6 +93,11 @@ struct FailureView: View {
     @ObservedObject var service: DownloaderService
     let failure: Failure
     var compact = false
+    var showsDetails = true
+    /// Called with the browser whose cookies should be used, if any.
+    let retry: (BrowserCookieOption?) -> Void
+    /// Called after yt-dlp was updated to a new version.
+    let onUpdate: () -> Void
     private var lang: AppLanguage { service.language }
 
     var body: some View {
@@ -110,7 +115,7 @@ struct FailureView: View {
                 if service.isInstallingDeps || (!service.installLog.isEmpty && (failure.offersUpdate || failure.offersInstall)) {
                     InstallStatus(service: service)
                 }
-                if !compact, !failure.details.isEmpty {
+                if showsDetails, !failure.details.isEmpty {
                     DisclosureGroup(lang.t("Detalhes", "Details")) {
                         ScrollView {
                             Text(failure.details).font(.caption.monospaced()).textSelection(.enabled)
@@ -123,32 +128,39 @@ struct FailureView: View {
                 HStack(spacing: 8) {
                     if failure.offersInstall {
                         Button(lang.t("Instalar", "Install")) { service.installMissingDependencies() }
+                            .disabled(service.isInstallingDeps)
                     }
                     if failure.offersUpdate {
                         Button(lang.t("Atualizar e tentar de novo", "Update and Retry")) {
-                            service.installMissingDependencies(updateYtDlp: true, thenRetry: true)
+                            service.installMissingDependencies(updateYtDlp: true, onUpdate: onUpdate)
                         }
+                        .disabled(service.isInstallingDeps)
                     }
                     if failure.kind == .folderUnavailable {
                         Button(lang.t("Escolher pasta…", "Choose Folder…")) { service.chooseOutputFolder() }
                     }
-                    if failure.kind != .outdatedTool {
-                        Button(lang.t("Tentar novamente", "Try Again")) { service.retry() }
-                    }
+                    Button(lang.t("Tentar novamente", "Try Again")) { retry(nil) }
                     if failure.offersCookies {
                         Menu(lang.t("Tentar com cookies", "Retry with Cookies")) {
                             ForEach([BrowserCookieOption.safari, .chrome, .firefox, .brave]) { browser in
-                                Button(browser.label(for: lang)) { service.retry(with: browser) }
+                                Button(browser.label(for: lang)) { retry(browser) }
                             }
                         }
                         .fixedSize()
                     }
                 }
                 .controlSize(compact ? .small : .regular)
-                .disabled(service.isInstallingDeps)
             }
             Spacer(minLength: 0)
         }
+    }
+}
+
+extension FailureView {
+    /// For a link that couldn't be looked up.
+    init(lookup failure: Failure, service: DownloaderService, compact: Bool) {
+        self.init(service: service, failure: failure, compact: compact, showsDetails: !compact,
+                  retry: { service.retryLookup(with: $0) }, onUpdate: { service.retryLookup() })
     }
 }
 
@@ -187,64 +199,132 @@ struct MissingYtDlpView: View {
     }
 }
 
-struct DownloadProgress: View {
+/// Queue title with the number of pending downloads and the button that clears the results.
+struct QueueHeader: View {
     @ObservedObject var service: DownloaderService
     private var lang: AppLanguage { service.language }
 
     var body: some View {
-        switch service.state {
-        case .downloading(let progress, let speed, let eta, let downloaded, let total, let stage):
-            content(stage: stage, fraction: progress > 0 ? progress : nil, detail: [
-                total.isEmpty ? downloaded : lang.t("\(downloaded) de \(total)", "\(downloaded) of \(total)"),
-                speed,
-                eta.isEmpty ? "" : lang.t("faltam \(eta)", "\(eta) left")
-            ].filter { !$0.isEmpty }.joined(separator: " · "))
-        case .postProcessing(let stage):
-            content(stage: stage, fraction: nil, detail: lang.t("Isso pode levar alguns minutos.", "This can take a few minutes."))
-        default:
-            EmptyView()
-        }
-    }
-
-    private func content(stage: String, fraction: Double?, detail: String) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack {
-                Text(stage).font(.headline)
-                Spacer()
-                if let fraction { Text(fraction, format: .percent.precision(.fractionLength(0))).foregroundStyle(.secondary) }
+        let pending = service.pendingCount
+        HStack(spacing: 6) {
+            Text("Downloads").font(.headline)
+            if pending > 0 {
+                Text(lang.t("\(pending) na fila", "\(pending) in queue"))
+                    .font(.subheadline).foregroundStyle(.secondary).monospacedDigit()
             }
-            HStack(spacing: 12) {
-                Group {
-                    if let fraction { ProgressView(value: fraction) } else { ProgressView().progressViewStyle(.linear) }
-                }
-                .accessibilityLabel(stage)
-                Button(lang.t("Cancelar", "Cancel")) { service.cancelCurrentOperation() }
-                    .keyboardShortcut(".", modifiers: .command)
+            Spacer()
+            if pending < service.queue.count {
+                Button(lang.t("Limpar finalizados", "Clear Finished")) { service.clearFinished() }
+                    .buttonStyle(.borderless).font(.subheadline)
             }
-            Text(detail.isEmpty ? " " : detail).font(.caption).foregroundStyle(.secondary)
         }
-        .monospacedDigit()
     }
 }
 
-struct CompletedLabel: View {
-    let fileName: String
-    let fileSize: String
-    let skipped: Bool
-    let lang: AppLanguage
+struct QueueRow: View {
+    @ObservedObject var service: DownloaderService
+    let item: DownloadItem
+    var showsDetails = false
+    var beforeRevealing: () -> Void = {}
+    private var lang: AppLanguage { service.language }
 
     var body: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
-                .accessibilityLabel(lang.t("Concluído", "Completed"))
-            VStack(alignment: .leading, spacing: 1) {
-                Text(fileName).lineLimit(1).truncationMode(.middle).help(fileName)
-                Text(skipped
-                     ? fileSize + lang.t(" · alguns vídeos não estavam disponíveis", " · some videos weren't available")
-                     : fileSize)
-                    .font(.caption).foregroundStyle(.secondary)
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 10) {
+                Thumbnail(url: item.thumbnailURL, width: 56)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(title).lineLimit(1).truncationMode(.middle).help(title)
+                    if let progress { progressBar(progress) }
+                    HStack(spacing: 4) {
+                        if case .completed = item.state {
+                            Image(systemName: "checkmark.circle.fill").foregroundStyle(.green).accessibilityHidden(true)
+                        }
+                        Text(subtitle).lineLimit(1).help(subtitle)
+                    }
+                    .font(.caption).foregroundStyle(.secondary).monospacedDigit()
+                }
+                Spacer(minLength: 4)
+                actions
+            }
+            if case .failed(let failure) = item.state {
+                FailureView(
+                    service: service, failure: failure, compact: true, showsDetails: showsDetails,
+                    retry: { service.retry(item.id, with: $0) }, onUpdate: { service.retryAfterUpdate(item.id) }
+                )
             }
         }
+        .accessibilityElement(children: .contain)
+    }
+
+    /// A link queued without a lookup has no title until its file is saved.
+    private var title: String {
+        if item.title == item.url, case .completed(_, let fileName, _, _) = item.state { return fileName }
+        return item.title
+    }
+
+    /// Nil when there is no bar to show; a nil fraction inside means an indeterminate bar.
+    private var progress: (stage: String, fraction: Double?)? {
+        switch item.state {
+        case .downloading(let fraction, _, _, _, _, let stage): return (stage, fraction > 0 ? fraction : nil)
+        case .postProcessing(let stage): return (stage, nil)
+        default: return nil
+        }
+    }
+
+    private func progressBar(_ progress: (stage: String, fraction: Double?)) -> some View {
+        Group {
+            if let fraction = progress.fraction {
+                ProgressView(value: fraction)
+            } else {
+                ProgressView().progressViewStyle(.linear)
+            }
+        }
+        .controlSize(.small)
+        .accessibilityLabel(progress.stage)
+    }
+
+    private var subtitle: String {
+        var parts = [item.preset.title(for: lang)]
+        if item.wholePlaylist { parts.append("Playlist") }
+        switch item.state {
+        case .waiting:
+            parts.append(lang.t("Na fila", "Waiting"))
+        case .downloading(let fraction, let speed, let eta, let downloaded, let total, let stage):
+            parts = [stage]
+            if fraction > 0 { parts.append(fraction.formatted(.percent.precision(.fractionLength(0)))) }
+            parts += [total.isEmpty ? downloaded : total, speed, eta.isEmpty ? "" : lang.t("faltam \(eta)", "\(eta) left")]
+        case .postProcessing(let stage):
+            parts = [stage]
+        case .completed(_, _, let size, let skipped):
+            parts += [lang.t("Concluído", "Completed"), size]
+            if skipped { parts.append(lang.t("alguns vídeos não estavam disponíveis", "some videos weren't available")) }
+        case .failed:
+            parts.append(lang.t("Falhou", "Failed"))
+        }
+        return parts.filter { !$0.isEmpty }.joined(separator: " · ")
+    }
+
+    private var actions: some View {
+        HStack(spacing: 8) {
+            if case .completed(let path, _, _, _) = item.state {
+                iconButton("magnifyingglass.circle.fill", lang.t("Mostrar no Finder", "Show in Finder")) {
+                    beforeRevealing()
+                    service.revealInFinder(path: path)
+                }
+            }
+            let cancel = iconButton(
+                "xmark.circle.fill",
+                item.state.isActive ? lang.t("Cancelar", "Cancel") : lang.t("Remover da lista", "Remove from List")
+            ) { service.remove(item.id) }
+            if item.state.isActive { cancel.keyboardShortcut(".", modifiers: .command) } else { cancel }
+        }
+    }
+
+    private func iconButton(_ symbol: String, _ label: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) { Image(systemName: symbol).imageScale(.large) }
+            .buttonStyle(.plain).foregroundStyle(.secondary)
+            .help(label)
+            .accessibilityLabel("\(label): \(title)")
     }
 }
 
