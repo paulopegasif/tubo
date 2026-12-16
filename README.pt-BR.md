@@ -11,6 +11,7 @@
 - **Vídeo** em MP4 até 4K, convertido quando necessário para abrir no QuickTime.
 - **Áudio** em MP3, M4A ou WAV.
 - **Playlists** inteiras ou só um vídeo.
+- **Fila de downloads.** Continue adicionando vídeos enquanto um é baixado.
 - **Modos claro e escuro**, em português e inglês.
 - **Sem rastreamento.** O Tubo não tem contas, anúncios nem analytics.
 

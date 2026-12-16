@@ -1,5 +1,13 @@
 # Changelog
 
+## 3.1.0
+
+- Download queue: keep adding videos while one is downloading. They run one at a time, and a failure doesn't stop the rest.
+- Security: a malicious page can no longer make Tubo convert a video outside the download folder.
+- Only web addresses are accepted as thumbnails, and Tubo no longer reads tab titles.
+- "Try Again" is always available, and so is "Retry with Cookies" when a site asks for sign-in.
+- Node is used for YouTube when Deno isn't installed.
+
 ## 3.0.0
 
 First release as Tubo (formerly YouTube Downloader Pro).

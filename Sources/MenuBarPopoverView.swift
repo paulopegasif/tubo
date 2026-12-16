@@ -17,41 +17,42 @@ struct MenuBarPopoverView: View {
             }
             if let meta = service.metadata {
                 header(meta)
-                status
+                lookupFailure
                 FilterPicker(service: service).flexibleSegments()
                 if meta.isPlaylist, service.canChooseSingleVideo {
                     Toggle(isOn: $service.downloadFullPlaylist) {
                         Text(lang.t("Playlist inteira", "Full playlist")).frame(maxWidth: .infinity, alignment: .leading)
                     }
                     .toggleStyle(.switch).controlSize(.small)
-                    .disabled(service.state.isBusy)
+                    .disabled(service.isLookingUp)
                 }
                 VStack(spacing: 0) {
                     ForEach(service.filteredPresets.filter(service.isAvailable)) { preset in
-                        PresetRow(preset: preset, lang: lang) {
+                        PresetRow(preset: preset, lang: lang, isQueued: service.isQueued(preset)) {
                             service.selectedPreset = preset
-                            service.startDownload()
+                            service.enqueueDownload()
                         }
                     }
                 }
-                .disabled(service.state.isBusy)
-            } else if service.state == .fetching || service.isDetecting {
+                .disabled(service.isLookingUp)
+            } else if service.isLookingUp || service.isDetecting {
                 HStack(spacing: 10) {
                     ProgressView().controlSize(.small)
-                    Text(service.state == .fetching
+                    Text(service.isLookingUp
                          ? lang.t("Analisando o vídeo…", "Looking up the video…")
                          : lang.t("Procurando um vídeo aberto…", "Looking for an open video…"))
                         .foregroundStyle(.secondary)
                     Spacer()
-                    if service.state == .fetching {
+                    if service.isLookingUp {
                         Button(lang.t("Cancelar", "Cancel")) { service.clear() }.controlSize(.small)
                     }
                 }
                 .padding(.vertical, 16)
             } else {
-                status
+                lookupFailure
                 emptyState
             }
+            queue
             Divider()
             footer
         }
@@ -74,30 +75,30 @@ struct MenuBarPopoverView: View {
                 Image(systemName: "arrow.clockwise")
             }
             .buttonStyle(.borderless)
-            .disabled(service.state.isBusy || service.isDetecting)
+            .disabled(service.isLookingUp || service.isDetecting)
             .help(lang.t("Detectar o vídeo aberto", "Detect the open video"))
             .accessibilityLabel(lang.t("Detectar o vídeo aberto", "Detect the open video"))
         }
     }
 
-    @ViewBuilder private var status: some View {
-        switch service.state {
-        case .downloading, .postProcessing:
-            DownloadProgress(service: service)
-        case .completed(let path, let name, let size, let skipped):
-            HStack {
-                CompletedLabel(fileName: name, fileSize: size, skipped: skipped, lang: lang)
-                Spacer(minLength: 8)
-                Button(lang.t("Mostrar no Finder", "Show in Finder")) {
-                    onClose()
-                    service.revealInFinder(path: path)
-                }
-                .controlSize(.small).fixedSize()
+    @ViewBuilder private var lookupFailure: some View {
+        if case .failed(let failure) = service.lookup, failure.kind != .missingYtDlp {
+            FailureView(lookup: failure, service: service, compact: true)
+        }
+    }
+
+    /// Only the next few items, so the panel stays small. The window shows them all.
+    @ViewBuilder private var queue: some View {
+        let items = service.sortedQueue
+        let visible = items.prefix(3)
+        if !items.isEmpty {
+            Divider()
+            QueueHeader(service: service)
+            ForEach(visible) { QueueRow(service: service, item: $0, beforeRevealing: onClose) }
+            if items.count > visible.count {
+                Button(lang.t("Ver todos (\(items.count))", "Show All (\(items.count))"), action: onOpenMainWindow)
+                    .buttonStyle(.borderless).font(.subheadline)
             }
-        case .failed(let failure) where failure.kind != .missingYtDlp:
-            FailureView(service: service, failure: failure, compact: true)
-        case .idle, .fetching, .failed:
-            EmptyView()
         }
     }
 
@@ -159,6 +160,7 @@ struct MenuBarPopoverView: View {
 private struct PresetRow: View {
     let preset: DownloadPreset
     let lang: AppLanguage
+    let isQueued: Bool
     let action: () -> Void
     @State private var isHovered = false
     @Environment(\.isEnabled) private var isEnabled
@@ -171,8 +173,8 @@ private struct PresetRow: View {
                 Text(preset.title(for: lang))
                 Spacer()
                 Text(preset.subtitle(for: lang)).font(.caption).foregroundStyle(.secondary)
-                Image(systemName: "arrow.down.circle")
-                    .foregroundStyle(isHovered && isEnabled ? AnyShapeStyle(Color.tuboTint) : AnyShapeStyle(.tertiary))
+                Image(systemName: isQueued ? "checkmark.circle" : "arrow.down.circle")
+                    .foregroundStyle(isHovered && isEnabled && !isQueued ? AnyShapeStyle(Color.tuboTint) : AnyShapeStyle(.tertiary))
             }
             .padding(.horizontal, 8)
             .frame(height: 32)
@@ -180,11 +182,13 @@ private struct PresetRow: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .opacity(isEnabled ? 1 : 0.45)
+        .disabled(isQueued)
+        .opacity(isEnabled && !isQueued ? 1 : 0.45)
         .padding(.horizontal, -8)
         .onHover { isHovered = $0 }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(lang.t("Baixar ", "Download ") + "\(preset.badgeText), \(preset.title(for: lang)), \(preset.subtitle(for: lang))")
+        .accessibilityLabel(lang.t("Baixar ", "Download ") + "\(preset.badgeText), \(preset.title(for: lang)), \(preset.subtitle(for: lang))"
+                            + (isQueued ? lang.t(", já está na fila", ", already in queue") : ""))
         .accessibilityAddTraits(.isButton)
     }
 }

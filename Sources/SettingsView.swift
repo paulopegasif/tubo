@@ -116,7 +116,7 @@ struct SettingsView: View {
                             Button(lang.t("Instalar", "Install")) { service.installMissingDependencies() }
                         }
                     }
-                    .disabled(service.isInstallingDeps || service.state.isBusy)
+                    .disabled(service.isInstallingDeps || service.isLookingUp)
                     InstallStatus(service: service)
                 }
                 .frame(maxWidth: .infinity, alignment: .trailing)

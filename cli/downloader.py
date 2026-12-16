@@ -49,6 +49,7 @@ def _ensure_dependencies():
 _ensure_dependencies()
 
 from rich.console import Console
+from rich.markup import escape
 from rich.panel import Panel
 from rich.table import Table
 from rich.prompt import Prompt
@@ -371,8 +372,8 @@ def display_info_card(info):
         title = info.get("title") or "Playlist sem título"
         uploader = info.get("uploader") or info.get("channel") or "Desconhecido"
         
-        table.add_row("📌 Playlist:", f"[bold yellow]{title}[/bold yellow]")
-        table.add_row("👤 Canal/Autor:", uploader)
+        table.add_row("📌 Playlist:", f"[bold yellow]{escape(title)}[/bold yellow]")
+        table.add_row("👤 Canal/Autor:", escape(uploader))
         table.add_row("🔢 Total de vídeos:", f"[bold green]{total_items} vídeos[/bold green]")
         
         # Mostra os 3 primeiros vídeos de exemplo
@@ -381,7 +382,7 @@ def display_info_card(info):
             preview_str = ", ".join(preview_titles)
             if total_items > 3:
                 preview_str += f" e mais {total_items - 3}..."
-            table.add_row("👀 Exemplo:", f"[dim]{preview_str}[/dim]")
+            table.add_row("👀 Exemplo:", f"[dim]{escape(preview_str)}[/dim]")
 
         panel = Panel(
             table,
@@ -395,8 +396,8 @@ def display_info_card(info):
         duration = format_duration(info.get("duration"))
         views = format_number(info.get("view_count"))
 
-        table.add_row("📌 Título:", f"[bold white]{title}[/bold white]")
-        table.add_row("👤 Canal:", uploader)
+        table.add_row("📌 Título:", f"[bold white]{escape(title)}[/bold white]")
+        table.add_row("👤 Canal:", escape(uploader))
         table.add_row("⏱️ Duração:", f"[bold cyan]{duration}[/bold cyan]")
         table.add_row("👁️ Visualizações:", f"[green]{views}[/green]")
 
@@ -570,7 +571,8 @@ def perform_download(url, opts, video_info):
         if not downloaded_path or not os.path.exists(downloaded_path):
             candidates = sorted(BASE_DIR.glob("*"), key=os.path.getmtime, reverse=True)
             for c in candidates:
-                if c.is_file() and c.name != "downloader.py" and not c.name.endswith(".part"):
+                # Só vale um arquivo criado por este download, nunca outro que já estava na pasta.
+                if c.is_file() and c.stat().st_mtime >= start_time and c.name != "downloader.py" and not c.name.endswith(".part"):
                     downloaded_path = str(c)
                     break
 
@@ -588,7 +590,7 @@ def perform_download(url, opts, video_info):
         success_table.add_column("Info", style="bright_white")
 
         success_table.add_row("✅ Status:", "[bold green]Download concluído com sucesso![/bold green]")
-        success_table.add_row("📄 Arquivo:", f"[bold white]{file_name}[/bold white]")
+        success_table.add_row("📄 Arquivo:", f"[bold white]{escape(file_name)}[/bold white]")
         success_table.add_row("📦 Tamanho Final:", f"[bold cyan]{file_size_str}[/bold cyan]")
         success_table.add_row("📁 Pasta Salva:", f"[yellow]{BASE_DIR}[/yellow]")
         success_table.add_row("⏱️ Tempo Total:", f"{elapsed:.1f}s")
@@ -630,7 +632,7 @@ def perform_download(url, opts, video_info):
                 return perform_download(url, opts, video_info)
         else:
             console.print(Panel(
-                f"[bold red]❌ Falha no download:[/bold red]\n\n{err_msg}\n\n"
+                f"[bold red]❌ Falha no download:[/bold red]\n\n{escape(err_msg)}\n\n"
                 "[yellow]Dicas de solução:[/yellow]\n"
                 "• Verifique se a URL está correta e o vídeo está público.\n"
                 "• Tente novamente selecionando outra qualidade ou formato de áudio.",

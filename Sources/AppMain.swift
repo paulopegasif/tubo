@@ -39,22 +39,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         let service = DownloaderService.shared
-        switch service.state {
-        case .downloading, .postProcessing: break
-        default: return .terminateNow
-        }
+        let pending = service.pendingCount
+        guard pending > 0 else { return .terminateNow }
         NSApp.activate(ignoringOtherApps: true)
         let alert = NSAlert()
-        alert.messageText = service.language.t("Há um download em andamento", "A download is in progress")
-        alert.informativeText = service.language.t("Se você encerrar o Tubo agora, o download será interrompido.",
-                                                   "If you quit Tubo now, the download will stop.")
+        alert.messageText = pending == 1
+            ? service.language.t("Há um download em andamento", "A download is in progress")
+            : service.language.t("Há \(pending) downloads na fila", "There are \(pending) downloads in the queue")
+        alert.informativeText = pending == 1
+            ? service.language.t("Se você encerrar o Tubo agora, o download será interrompido.",
+                                 "If you quit Tubo now, the download will stop.")
+            : service.language.t("Se você encerrar o Tubo agora, eles serão interrompidos e a fila será perdida.",
+                                 "If you quit Tubo now, they will stop and the queue will be lost.")
         alert.addButton(withTitle: service.language.t("Continuar baixando", "Keep Downloading"))
         alert.addButton(withTitle: service.language.t("Encerrar", "Quit"))
         return alert.runModal() == .alertSecondButtonReturn ? .terminateNow : .terminateCancel
     }
 
     func applicationWillTerminate(_ notification: Notification) {
-        DownloaderService.shared.cancelCurrentOperation()
+        DownloaderService.shared.cancelAll()
         if let hotKeyRef { UnregisterEventHotKey(hotKeyRef) }
         if let hotKeyHandlerRef { RemoveEventHandler(hotKeyHandlerRef) }
     }
