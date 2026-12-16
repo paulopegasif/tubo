@@ -1,5 +1,9 @@
 # Changelog
 
+## 3.2.0
+
+- Tubo tells you when a new version is available. It checks GitHub once a day, and you can turn this off in Settings.
+
 ## 3.1.0
 
 - Download queue: keep adding videos while one is downloading. They run one at a time, and a failure doesn't stop the rest.

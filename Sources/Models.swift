@@ -15,6 +15,10 @@ enum DefaultsKey {
     static let outputDirectory = "outputDirectory"
     static let cookies = "cookies"
     static let preset = "preset"
+    static let checksForUpdates = "checksForUpdates"
+    static let lastUpdateCheck = "lastUpdateCheck"
+    static let latestVersion = "latestVersion"
+    static let skippedVersion = "skippedVersion"
 }
 
 enum FormatFilter: String, CaseIterable, Identifiable {

@@ -43,8 +43,9 @@ enum SettingsPane: CaseIterable {
 
 struct SettingsView: View {
     @ObservedObject private var service = DownloaderService.shared
+    @ObservedObject private var updates = UpdateChecker.shared
     @AppStorage(DefaultsKey.hideDockIcon) private var hideDockIcon = false
-    static let size = NSSize(width: 480, height: 290)
+    static let size = NSSize(width: 480, height: 310)
     let pane: SettingsPane
     var onDockVisibilityChange: () -> Void
 
@@ -79,6 +80,9 @@ struct SettingsView: View {
             Toggle(lang.t("Ocultar ícone do Dock", "Hide Dock icon"), isOn: $hideDockIcon)
                 .onChange(of: hideDockIcon) { onDockVisibilityChange() }
                 .help(lang.t("O Tubo fica só na barra de menus.", "Tubo stays only in the menu bar."))
+            Toggle(lang.t("Avisar sobre novas versões", "Notify about new versions"), isOn: $updates.isAutomatic)
+                .help(lang.t("Consulta o GitHub uma vez por dia. Nada é instalado sozinho.",
+                             "Checks GitHub once a day. Nothing is installed automatically."))
             LabeledContent(lang.t("Atalho", "Shortcut"), value: "⌥⌘Y")
         }
         .formStyle(.grouped)
@@ -135,12 +139,31 @@ struct SettingsView: View {
         .help(path ?? "")
     }
 
+    @ViewBuilder private var updateStatus: some View {
+        if let version = updates.available {
+            Link(lang.t("Baixar o Tubo \(version)", "Get Tubo \(version)"), destination: ProjectLinks.latestRelease)
+        } else {
+            HStack(spacing: 8) {
+                Button(lang.t("Procurar atualizações", "Check for Updates")) { Task { await updates.checkNow() } }
+                    .disabled(updates.status == .checking)
+                switch updates.status {
+                case .idle: EmptyView()
+                case .checking: ProgressView().controlSize(.small)
+                case .upToDate: Text(lang.t("O Tubo está atualizado.", "Tubo is up to date."))
+                case .failed: Text(lang.t("Não foi possível verificar.", "Couldn't check."))
+                }
+            }
+            .controlSize(.small).font(.caption).foregroundStyle(.secondary)
+        }
+    }
+
     private var about: some View {
         VStack(spacing: 10) {
             Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 72, height: 72).accessibilityHidden(true)
             Text("Tubo").font(.title2.weight(.semibold))
             Text(lang.t("Versão ", "Version ") + (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "–"))
                 .foregroundStyle(.secondary)
+            updateStatus
             Text(lang.t("Código aberto, feito com yt-dlp e FFmpeg.", "Open source, powered by yt-dlp and FFmpeg."))
                 .font(.subheadline).foregroundStyle(.secondary)
             Link("GitHub", destination: ProjectLinks.repository)

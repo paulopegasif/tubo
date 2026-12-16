@@ -13,7 +13,7 @@
 - **Playlists** inteiras ou só um vídeo.
 - **Fila de downloads.** Continue adicionando vídeos enquanto um é baixado.
 - **Modos claro e escuro**, em português e inglês.
-- **Sem rastreamento.** O Tubo não tem contas, anúncios nem analytics.
+- **Sem rastreamento.** O Tubo não tem contas, anúncios nem analytics. Uma vez por dia ele consulta o GitHub para saber se há versão nova, e isso pode ser desligado em Ajustes.
 
 ## Instalação
 

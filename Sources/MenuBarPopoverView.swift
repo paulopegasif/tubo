@@ -4,6 +4,7 @@ import AppKit
 /// Contents of the panel under the menu bar icon.
 struct MenuBarPopoverView: View {
     @ObservedObject private var service = DownloaderService.shared
+    @ObservedObject private var updates = UpdateChecker.shared
     var onOpenMainWindow: () -> Void
     var onOpenSettings: () -> Void
     var onClose: () -> Void
@@ -54,6 +55,10 @@ struct MenuBarPopoverView: View {
             }
             queue
             Divider()
+            if let version = updates.available {
+                UpdateNotice(version: version, lang: lang, beforeOpening: onClose)
+                Divider()
+            }
             footer
         }
         .padding(14)
