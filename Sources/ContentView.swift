@@ -2,6 +2,7 @@ import SwiftUI
 
 struct ContentView: View {
     @ObservedObject private var service = DownloaderService.shared
+    @ObservedObject private var updates = UpdateChecker.shared
     @Environment(\.colorSchemeContrast) private var contrast
     @State private var queueHeight: CGFloat = 0
     var onOpenSettings: () -> Void
@@ -11,6 +12,10 @@ struct ContentView: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            if let version = updates.available {
+                UpdateNotice(version: version, lang: lang).padding(.horizontal, 20).padding(.vertical, 10)
+                Divider()
+            }
             if service.hasCheckedDependencies, !service.dependencies.hasRequiredTools {
                 banner { MissingYtDlpView(service: service) }.padding([.horizontal, .top], 20)
             }

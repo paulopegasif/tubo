@@ -26,6 +26,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             openSettings: { [weak self] in self?.openSettings() }
         )
         registerGlobalShortcut()
+        UpdateChecker.shared.start()
 
         if !hidesDockIcon { openMainWindow() }
     }

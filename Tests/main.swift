@@ -207,6 +207,46 @@ expect(service.queue.isEmpty && !service.hasPendingDownloads, "cancels everythin
 let blamed = Failure(kind: .outdatedTool, details: "ERROR: Sign in to confirm your age")
 expect(blamed.offersCookies && blamed.offersUpdate, "still offers cookies when an old yt-dlp is blamed")
 
+// New version notice
+expect(AppVersion("v3.10.0")! > AppVersion("3.9.9")! && AppVersion("3.1")! == AppVersion("3.1.0")!, "compares versions by number")
+for text in ["", "v", "3", "3..1", "3.1.0-beta", "3.1.0.1", "-1.0", "３.1", "3.99999999999999999999", "<b>3.1</b>"] {
+    expect(AppVersion(text) == nil, "not a version: '\(text)'")
+}
+testDefaults.removePersistentDomain(forName: suite)
+var answer: String? = "v3.2.0"
+var requests = 0
+@MainActor func makeChecker(current: String = "3.1.0") -> UpdateChecker {
+    UpdateChecker(defaults: testDefaults, current: current) {
+        requests += 1
+        guard let answer else { throw URLError(.notConnectedToInternet) }
+        return answer
+    }
+}
+var checker = makeChecker()
+let noon = Date()
+await checker.checkIfDue(now: noon)
+expect(checker.available?.description == "3.2.0", "announces a newer version")
+await checker.checkIfDue(now: noon + 3600)
+expect(requests == 1, "checks only once a day")
+checker = makeChecker()
+expect(checker.available != nil, "remembers the new version after a restart")
+expect(makeChecker(current: "3.2.0").available == nil, "the notice goes away after updating")
+checker.dismiss()
+expect(checker.available == nil && makeChecker().available == nil, "a dismissed version stays hidden")
+answer = "v3.3.0"
+await checker.checkIfDue(now: noon + 90_000)
+expect(requests == 2 && checker.available?.description == "3.3.0", "announces the next version after a dismissal")
+answer = nil
+await checker.check()
+expect(checker.status == .failed && checker.available != nil, "a failed check keeps what is known")
+answer = "v3.1.0"
+await checker.checkNow()
+expect(checker.status == .upToDate && checker.available == nil, "reports being up to date")
+checker.isAutomatic = false
+requests = 0
+await checker.checkIfDue(now: noon + 900_000)
+expect(requests == 0 && !makeChecker().isAutomatic, "makes no request when turned off")
+
 testDefaults.removePersistentDomain(forName: suite)
 try? FileManager.default.removeItem(at: sandbox)
 

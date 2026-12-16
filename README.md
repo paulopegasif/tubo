@@ -13,7 +13,7 @@
 - **Playlists**, or just the one video.
 - **Download queue.** Keep adding videos while one is downloading.
 - **Light and dark mode**, in English and Portuguese.
-- **No tracking.** Tubo has no accounts, ads or analytics.
+- **No tracking.** Tubo has no accounts, ads or analytics. It asks GitHub once a day whether there is a new version, which you can turn off in Settings.
 
 ## Install
 
